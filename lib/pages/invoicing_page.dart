@@ -19,10 +19,12 @@ class _InvoicingPageState extends State<InvoicingPage> {
   final TextEditingController _customerNameController = TextEditingController();
   final TextEditingController _customerContactController =
       TextEditingController();
+  final TextEditingController _guestCountController = TextEditingController();
   final TextEditingController _paidAmountController = TextEditingController();
   final List<_InvoiceItem> _items = [_InvoiceItem()];
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   DateTime _invoiceDate = DateTime.now();
+  DateTime? _eventDate;
   String? _invoiceNumber;
   bool _isSharing = false;
 
@@ -38,6 +40,7 @@ class _InvoicingPageState extends State<InvoicingPage> {
   void dispose() {
     _customerNameController.dispose();
     _customerContactController.dispose();
+    _guestCountController.dispose();
     _paidAmountController.dispose();
     for (final item in _items) {
       item.dispose();
@@ -54,6 +57,18 @@ class _InvoicingPageState extends State<InvoicingPage> {
     );
     if (selectedDate != null) {
       setState(() => _invoiceDate = selectedDate);
+    }
+  }
+
+  Future<void> _selectEventDate() async {
+    final selectedDate = await showDatePicker(
+      context: context,
+      initialDate: _eventDate ?? _invoiceDate,
+      firstDate: DateTime(2000),
+      lastDate: DateTime(2100),
+    );
+    if (selectedDate != null) {
+      setState(() => _eventDate = selectedDate);
     }
   }
 
@@ -110,6 +125,8 @@ class _InvoicingPageState extends State<InvoicingPage> {
       invoiceDate: _invoiceDate,
       customerName: _customerNameController.text,
       customerContact: _customerContactController.text,
+      guestCount: int.tryParse(_guestCountController.text.trim()),
+      eventDate: _eventDate,
       items: _items
           .map(
             (item) => InvoiceLineItem(
@@ -168,6 +185,10 @@ class _InvoicingPageState extends State<InvoicingPage> {
   Widget build(BuildContext context) {
     final dateText =
         '${_invoiceDate.day.toString().padLeft(2, '0')} ${_monthName(_invoiceDate.month)} ${_invoiceDate.year}';
+    final eventDateText = _eventDate == null
+        ? 'Select event date'
+        : '${_eventDate!.day.toString().padLeft(2, '0')} '
+            '${_monthName(_eventDate!.month)} ${_eventDate!.year}';
 
     return Container(
       color: const Color(0xFFFAF8F7),
@@ -200,6 +221,31 @@ class _InvoicingPageState extends State<InvoicingPage> {
                       suffixIcon: Icon(Icons.calendar_today),
                     ),
                     child: Text(dateText),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  key: const ValueKey('guest-count'),
+                  controller: _guestCountController,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Guest Count (optional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                InkWell(
+                  key: const ValueKey('event-date'),
+                  onTap: _selectEventDate,
+                  borderRadius: BorderRadius.circular(8),
+                  child: InputDecorator(
+                    decoration: const InputDecoration(
+                      labelText: 'Event Date (optional)',
+                      border: OutlineInputBorder(),
+                      suffixIcon: Icon(Icons.calendar_today),
+                    ),
+                    child: Text(eventDateText),
                   ),
                 ),
                 const SizedBox(height: 12),

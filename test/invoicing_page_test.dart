@@ -14,6 +14,8 @@ void main() {
       invoiceDate: DateTime(2026, 11, 9),
       customerName: 'Customer',
       customerContact: '0300-1234567',
+      guestCount: 250,
+      eventDate: DateTime(2026, 11, 15),
       items: const [
         InvoiceLineItem(description: 'Catering', unitPrice: 100, quantity: 2),
       ],
@@ -27,6 +29,8 @@ void main() {
 
     expect(html, contains('data-field="invoice-number">LC-20261109-123456'));
     expect(html, contains('data-field="customer-contact">0300-1234567'));
+    expect(html, contains('data-field="guest-count">250'));
+    expect(html, contains('data-field="event-date">15 November 2026'));
     expect(html, contains('data-field="item-0-total">Rs. 200'));
     expect(html, contains('data-field="grand-total">Rs. 200'));
     expect(html, contains('data-field="paid-amount">Rs. 50'));
@@ -37,7 +41,8 @@ void main() {
 
   test('invoice template renders escaped customer data and every item', () {
     const template = '''
-      {{invoice-number}}|{{invoice-date}}|{{customer-name}}|{{customer-contact}}
+      {{invoice-number}}|{{invoice-date}}|{{customer-name}}|{{customer-contact}}|
+      {{guest-count}}|{{event-date}}
       <tbody>{{order-items}}</tbody>
       {{grand-total}}|{{paid-amount}}|{{balance-amount}}
     ''';
@@ -46,6 +51,8 @@ void main() {
       invoiceDate: DateTime(2026, 11, 9),
       customerName: '<Ahmed & Sons>',
       customerContact: '0300-1234567',
+      guestCount: 250,
+      eventDate: DateTime(2026, 11, 15),
       items: const [
         InvoiceLineItem(
           description: 'Dinner <Package>',
@@ -66,7 +73,11 @@ void main() {
       invoice: invoice,
     );
 
-    expect(html, contains('LC-20261109-123456|09 November 2026'));
+    expect(
+      html,
+      contains('LC-20261109-123456|09 November 2026'),
+    );
+    expect(html, contains('250|15 November 2026'));
     expect(html, contains('&lt;Ahmed &amp; Sons&gt;'));
     expect(html,
         contains('data-field="item-0-description">Dinner &lt;Package&gt;'));
@@ -78,8 +89,9 @@ void main() {
   });
 
   test('invoice template uses graceful values for empty optional fields', () {
-    const template =
-        '{{customer-name}}|{{customer-contact}}|{{order-items}}|{{grand-total}}|{{paid-amount}}|{{balance-amount}}|{{invoice-number}}|{{invoice-date}}';
+    const template = '{{customer-name}}|{{customer-contact}}|{{guest-count}}|'
+        '{{event-date}}|{{order-items}}|{{grand-total}}|{{paid-amount}}|'
+        '{{balance-amount}}|{{invoice-number}}|{{invoice-date}}';
     final invoice = InvoiceData(
       invoiceNumber: 'LC-1',
       invoiceDate: DateTime(2026, 1, 2),
@@ -94,7 +106,7 @@ void main() {
       invoice: invoice,
     );
 
-    expect(html, startsWith('—|—|'));
+    expect(html, startsWith('—|—|—|—|'));
     expect(html, contains('No order items'));
     expect(html, contains('Rs. 0|Rs. 0|Rs. 0'));
   });
@@ -115,12 +127,27 @@ void main() {
     expect(
       InvoiceHtmlTemplate.render(
         template: '{{invoice-number}}|{{invoice-date}}|{{customer-name}}|'
-            '{{customer-contact}}|{{order-items}}|{{grand-total}}|'
+            '{{customer-contact}}|{{guest-count}}|{{event-date}}|'
+            '{{order-items}}|{{grand-total}}|'
             '{{paid-amount}}|{{balance-amount}}',
         invoice: invoice,
       ),
       endsWith('Rs. 80,000|Rs. 2,000|Rs. 78,000'),
     );
+  });
+
+  test('invoice filename includes the guest count', () {
+    final invoice = InvoiceData(
+      invoiceNumber: 'LC-1',
+      invoiceDate: DateTime(2026, 1, 2),
+      customerName: '',
+      customerContact: '',
+      guestCount: 250,
+      items: const [],
+      paidAmount: 0,
+    );
+
+    expect(invoice.pdfFileName, 'Lavish Caterers Invoice - 250.pdf');
   });
 
   testWidgets('invoice PNG renderer creates a PNG image', (tester) async {
@@ -232,15 +259,21 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<TextFormField>(
-        find.byKey(const ValueKey('item-description-0')),
-      ).controller!.text,
+      tester
+          .widget<TextFormField>(
+            find.byKey(const ValueKey('item-description-0')),
+          )
+          .controller!
+          .text,
       'Second item',
     );
     expect(
-      tester.widget<TextFormField>(
-        find.byKey(const ValueKey('item-description-1')),
-      ).controller!.text,
+      tester
+          .widget<TextFormField>(
+            find.byKey(const ValueKey('item-description-1')),
+          )
+          .controller!
+          .text,
       'First item',
     );
   });
@@ -277,6 +310,12 @@ void main() {
       find.byKey(const ValueKey('item-quantity-0')),
       '2',
     );
+    await tester.enterText(find.byKey(const ValueKey('guest-count')), '250');
+    await tester.ensureVisible(find.byKey(const ValueKey('event-date')));
+    await tester.tap(find.byKey(const ValueKey('event-date')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
 
     await tester.scrollUntilVisible(
       find.byKey(const ValueKey('share-invoice')),
@@ -298,6 +337,8 @@ void main() {
     expect(service.sharedInvoice!.items.single.description, 'Wedding dinner');
     expect(service.sharedInvoice!.items.single.total, 301);
     expect(service.sharedInvoice!.grandTotal, 301);
+    expect(service.sharedInvoice!.guestCount, 250);
+    expect(service.sharedInvoice!.eventDate, isNotNull);
     expect(service.sharedInvoice!.paidAmount, 0);
   });
 

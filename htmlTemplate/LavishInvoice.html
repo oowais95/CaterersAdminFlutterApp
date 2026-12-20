@@ -141,6 +141,13 @@
       font-weight: 700;
     }
 
+    .event-details {
+      margin: 5px 0 0;
+      color: var(--muted);
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
     .section-title {
       margin: 0 0 12px;
       color: var(--ink);
@@ -177,6 +184,8 @@
       padding: 16px 14px;
       border-bottom: 1px solid var(--line);
       vertical-align: top;
+      font-size: 15px;
+      font-weight: 700;
       line-height: 1.45;
     }
 
@@ -339,6 +348,10 @@
       <div style="text-align:right">
         <span class="eyebrow">Invoice number</span>
         <p style="margin:0;font-size:13px;color:#666" data-field="invoice-number">{{invoice-number}}</p>
+        <p class="event-details">
+          <strong>Guest count:</strong> <span data-field="guest-count">{{guest-count}}</span><br>
+          <strong>Event date:</strong> <span data-field="event-date">{{event-date}}</span>
+        </p>
       </div>
     </section>
 
@@ -377,7 +390,7 @@
     <p class="thankyou">Thank you for choosing Lavish Caterers!</p>
 
     <footer class="footer">
-      <p class="footer-contact">0300-8929033 &nbsp;|&nbsp; 0315-2497674</p>
+      <p class="footer-contact">0300-8292033 &nbsp;|&nbsp; 0315-2497674</p>
       <p class="footer-address">Federal B Area, Block 16, Shop No. LS36, Karachi</p>
       <p class="footer-links">
         <a href="https://lavishcaterers.com.pk">lavishcaterers.com.pk</a>
