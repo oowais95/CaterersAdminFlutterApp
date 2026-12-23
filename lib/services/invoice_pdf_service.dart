@@ -38,6 +38,40 @@ class InvoiceData {
 
   String get pdfFileName =>
       'Lavish Caterers Invoice - ${guestCount ?? 'Unknown'}.pdf';
+
+  Map<String, Object?> toJson() => {
+        'invoiceNumber': invoiceNumber,
+        'invoiceDate': invoiceDate.toIso8601String(),
+        'customerName': customerName,
+        'customerContact': customerContact,
+        'guestCount': guestCount,
+        'eventDate': eventDate?.toIso8601String(),
+        'items': items.map((item) => item.toJson()).toList(),
+        'paidAmount': paidAmount,
+      };
+
+  factory InvoiceData.fromJson(Map<String, dynamic> json) {
+    final rawItems = json['items'];
+    if (rawItems is! List) {
+      throw const FormatException('Invoice items must be a list.');
+    }
+
+    return InvoiceData(
+      invoiceNumber: _jsonString(json, 'invoiceNumber'),
+      invoiceDate: _jsonDate(json, 'invoiceDate')!,
+      customerName: _jsonString(json, 'customerName'),
+      customerContact: _jsonString(json, 'customerContact'),
+      guestCount: _jsonOptionalInt(json, 'guestCount'),
+      eventDate: _jsonDate(json, 'eventDate', optional: true),
+      items: rawItems.map((item) {
+        if (item is! Map) {
+          throw const FormatException('Invoice item must be an object.');
+        }
+        return InvoiceLineItem.fromJson(Map<String, dynamic>.from(item));
+      }).toList(),
+      paidAmount: _jsonNumber(json, 'paidAmount'),
+    );
+  }
 }
 
 class InvoiceLineItem {
@@ -52,9 +86,64 @@ class InvoiceLineItem {
   final double quantity;
 
   double get total => _roundToCents(unitPrice * quantity);
+
+  Map<String, Object?> toJson() => {
+        'description': description,
+        'unitPrice': unitPrice,
+        'quantity': quantity,
+      };
+
+  factory InvoiceLineItem.fromJson(Map<String, dynamic> json) =>
+      InvoiceLineItem(
+        description: _jsonString(json, 'description'),
+        unitPrice: _jsonNumber(json, 'unitPrice'),
+        quantity: _jsonNumber(json, 'quantity'),
+      );
 }
 
 double _roundToCents(double amount) => (amount * 100).round() / 100;
+
+String _jsonString(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value is! String) {
+    throw FormatException('Invoice field "$key" must be a string.');
+  }
+  return value;
+}
+
+double _jsonNumber(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value is! num || !value.isFinite) {
+    throw FormatException('Invoice field "$key" must be a finite number.');
+  }
+  return value.toDouble();
+}
+
+int? _jsonOptionalInt(Map<String, dynamic> json, String key) {
+  final value = json[key];
+  if (value == null) return null;
+  if (value is! int) {
+    throw FormatException('Invoice field "$key" must be an integer or null.');
+  }
+  return value;
+}
+
+DateTime? _jsonDate(
+  Map<String, dynamic> json,
+  String key, {
+  bool optional = false,
+}) {
+  final value = json[key];
+  if (value == null && optional) return null;
+  if (value is! String) {
+    throw FormatException('Invoice field "$key" must be a date string.');
+  }
+  final date = DateTime.tryParse(value);
+  if (date == null) {
+    throw FormatException('Invoice field "$key" is not a valid date.');
+  }
+  return date;
+}
 
 class InvoiceHtmlTemplate {
   static const assetPath = 'htmlTemplate/LavishInvoice.html';

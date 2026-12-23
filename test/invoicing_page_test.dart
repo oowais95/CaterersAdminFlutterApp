@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lavish_flutter_application_1/main.dart';
 import 'package:lavish_flutter_application_1/pages/invoicing_page.dart';
 import 'package:lavish_flutter_application_1/services/invoice_pdf_service.dart';
+import 'package:lavish_flutter_application_1/services/invoice_storage_service.dart';
 
 void main() {
   test('bundled invoice template renders all current invoice placeholders',
@@ -150,6 +153,71 @@ void main() {
     expect(invoice.pdfFileName, 'Lavish Caterers Invoice - 250.pdf');
   });
 
+  test('invoice JSON round trip preserves dates, optional values and items',
+      () {
+    final invoice = InvoiceData(
+      invoiceNumber: 'LC-1',
+      invoiceDate: DateTime(2026, 12, 20),
+      customerName: 'Customer',
+      customerContact: '0300-1234567',
+      guestCount: 45,
+      eventDate: DateTime(2026, 12, 25),
+      items: const [
+        InvoiceLineItem(description: 'Dinner', unitPrice: 125.5, quantity: 2),
+      ],
+      paidAmount: 100,
+    );
+
+    final decoded = InvoiceData.fromJson(invoice.toJson());
+
+    expect(decoded.invoiceNumber, invoice.invoiceNumber);
+    expect(decoded.invoiceDate, invoice.invoiceDate);
+    expect(decoded.customerName, invoice.customerName);
+    expect(decoded.customerContact, invoice.customerContact);
+    expect(decoded.guestCount, invoice.guestCount);
+    expect(decoded.eventDate, invoice.eventDate);
+    expect(decoded.items.single.description, 'Dinner');
+    expect(decoded.items.single.unitPrice, 125.5);
+    expect(decoded.items.single.quantity, 2);
+    expect(decoded.paidAmount, 100);
+  });
+
+  test('named invoices are saved as JSON and same-name saves replace', () async {
+    final documentsDirectory =
+        await Directory.systemTemp.createTemp('invoice-storage-test-');
+    addTearDown(() => documentsDirectory.delete(recursive: true));
+    final storage = InvoiceStorageService(
+      documentsDirectory: documentsDirectory,
+    );
+    final invoice = InvoiceData(
+      invoiceNumber: 'LC-1',
+      invoiceDate: DateTime(2026, 12, 20),
+      customerName: 'First Customer',
+      customerContact: '',
+      items: const [],
+      paidAmount: 0,
+    );
+
+    await storage.saveInvoice('Wedding', invoice);
+    await storage.saveInvoice(
+      'wedding',
+      InvoiceData(
+        invoiceNumber: 'LC-2',
+        invoiceDate: DateTime(2026, 12, 21),
+        customerName: 'Updated Customer',
+        customerContact: '',
+        items: const [],
+        paidAmount: 0,
+      ),
+    );
+
+    final savedInvoices = await storage.getSavedInvoices();
+    expect(savedInvoices, hasLength(1));
+    expect(savedInvoices.single.name, 'wedding');
+    expect(savedInvoices.single.invoice.customerName, 'Updated Customer');
+    expect(await savedInvoices.single.file.readAsString(), contains('"invoice"'));
+  });
+
   testWidgets('invoice PNG renderer creates a PNG image', (tester) async {
     final pngBytes = await tester.runAsync(
       () => const InvoicePdfService().createPng(
@@ -278,6 +346,63 @@ void main() {
     );
   });
 
+  testWidgets('named invoice can be saved and loaded back for editing',
+      (tester) async {
+    final storage = _FakeInvoiceStorageService();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InvoicingPage(invoiceStorageService: storage),
+        ),
+      ),
+    );
+
+    await tester.ensureVisible(find.byKey(const ValueKey('customer-name')));
+    await tester.enterText(
+      find.byKey(const ValueKey('customer-name')),
+      'Original Customer',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('save-invoice')),
+      -250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('save-invoice')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('saved-invoice-name')),
+      'Customer Wedding',
+    );
+    await tester.tap(find.byKey(const ValueKey('confirm-save-invoice')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('customer-name')),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('customer-name')),
+      'Changed Customer',
+    );
+    await tester.scrollUntilVisible(
+      find.byKey(const ValueKey('load-saved-invoice')),
+      -250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.byKey(const ValueKey('load-saved-invoice')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Customer Wedding'));
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.widget<TextFormField>(find.byKey(const ValueKey('customer-name')))
+          .controller!
+          .text,
+      'Original Customer',
+    );
+  });
+
   testWidgets('Invoicing is available from the navigation drawer',
       (tester) async {
     await tester.pumpWidget(FoodCalculatorApp());
@@ -379,5 +504,28 @@ class _FakeInvoicePdfService extends InvoicePdfService {
   Future<void> generateAndSharePng(InvoiceData invoice) async {
     sharedInvoice = invoice;
     sharedFormat = 'png';
+  }
+}
+
+class _FakeInvoiceStorageService extends InvoiceStorageService {
+  final List<SavedInvoice> _savedInvoices = [];
+
+  @override
+  Future<List<SavedInvoice>> getSavedInvoices() async =>
+      List.of(_savedInvoices);
+
+  @override
+  Future<SavedInvoice> saveInvoice(String name, InvoiceData invoice) async {
+    _savedInvoices.removeWhere(
+      (savedInvoice) =>
+          savedInvoice.name.toLowerCase() == name.trim().toLowerCase(),
+    );
+    final savedInvoice = SavedInvoice(
+      name: name.trim(),
+      invoice: invoice,
+      file: File('test-invoice.json'),
+    );
+    _savedInvoices.add(savedInvoice);
+    return savedInvoice;
   }
 }

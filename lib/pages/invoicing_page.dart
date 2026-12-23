@@ -2,14 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/invoice_pdf_service.dart';
+import '../services/invoice_storage_service.dart';
 
 class InvoicingPage extends StatefulWidget {
   const InvoicingPage({
     super.key,
     this.invoicePdfService = const InvoicePdfService(),
+    this.invoiceStorageService = const InvoiceStorageService(),
   });
 
   final InvoicePdfService invoicePdfService;
+  final InvoiceStorageService invoiceStorageService;
 
   @override
   State<InvoicingPage> createState() => _InvoicingPageState();
@@ -27,6 +30,9 @@ class _InvoicingPageState extends State<InvoicingPage> {
   DateTime? _eventDate;
   String? _invoiceNumber;
   bool _isSharing = false;
+  bool _isSaving = false;
+  bool _isLoadingSavedInvoices = false;
+  String? _savedInvoiceName;
 
   double get _grandTotal =>
       _roundToCents(_items.fold(0, (total, item) => total + item.total));
@@ -84,6 +90,158 @@ class _InvoicingPageState extends State<InvoicingPage> {
 
   void _refreshTotals() => setState(() {});
 
+  InvoiceData _createInvoiceData() {
+    final invoiceNumber = _invoiceNumber ?? _createInvoiceNumber();
+    _invoiceNumber = invoiceNumber;
+    return InvoiceData(
+      invoiceNumber: invoiceNumber,
+      invoiceDate: _invoiceDate,
+      customerName: _customerNameController.text,
+      customerContact: _customerContactController.text,
+      guestCount: int.tryParse(_guestCountController.text.trim()),
+      eventDate: _eventDate,
+      items: _items
+          .map(
+            (item) => InvoiceLineItem(
+              description: item.descriptionController.text,
+              unitPrice:
+                  double.tryParse(item.unitPriceController.text.trim()) ?? 0,
+              quantity:
+                  double.tryParse(item.quantityController.text.trim()) ?? 0,
+            ),
+          )
+          .toList(),
+      paidAmount: _paidAmount,
+    );
+  }
+
+  Future<void> _saveInvoice() async {
+    if (_isSaving || !(_formKey.currentState?.validate() ?? false)) return;
+
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => _SaveInvoiceNameDialog(
+        initialName: _savedInvoiceName ?? '',
+      ),
+    );
+    if (name == null || !mounted) return;
+
+    setState(() => _isSaving = true);
+    try {
+      await widget.invoiceStorageService.saveInvoice(
+        name,
+        _createInvoiceData(),
+      );
+      _savedInvoiceName = name;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('Saved "$name"')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not save invoice: $error')),
+        );
+    } finally {
+      if (mounted) setState(() => _isSaving = false);
+    }
+  }
+
+  Future<void> _loadSavedInvoice() async {
+    if (_isLoadingSavedInvoices) return;
+    setState(() => _isLoadingSavedInvoices = true);
+    try {
+      final savedInvoices =
+          await widget.invoiceStorageService.getSavedInvoices();
+      if (!mounted) return;
+      if (savedInvoices.isEmpty) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(const SnackBar(content: Text('No saved invoices')));
+        return;
+      }
+
+      final selectedInvoice = await showModalBottomSheet<SavedInvoice>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            children: [
+              const ListTile(
+                title: Text(
+                  'Saved Invoices',
+                  style: TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+              ...savedInvoices.map(
+                (savedInvoice) => ListTile(
+                  key: ValueKey('saved-invoice-${savedInvoice.name}'),
+                  leading: const Icon(Icons.receipt_long),
+                  title: Text(savedInvoice.name),
+                  subtitle: Text(
+                    savedInvoice.invoice.customerName.trim().isEmpty
+                        ? savedInvoice.invoice.invoiceNumber
+                        : '${savedInvoice.invoice.customerName} • '
+                            '${savedInvoice.invoice.invoiceNumber}',
+                  ),
+                  onTap: () => Navigator.pop(context, savedInvoice),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (!mounted) return;
+      if (selectedInvoice != null) _populateForm(selectedInvoice);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(content: Text('Could not load saved invoices: $error')),
+        );
+    } finally {
+      if (mounted) setState(() => _isLoadingSavedInvoices = false);
+    }
+  }
+
+  void _populateForm(SavedInvoice savedInvoice) {
+    final invoice = savedInvoice.invoice;
+    _customerNameController.text = invoice.customerName;
+    _customerContactController.text = invoice.customerContact;
+    _guestCountController.text = invoice.guestCount?.toString() ?? '';
+    _paidAmountController.text = invoice.paidAmount.toString();
+    _invoiceDate = invoice.invoiceDate;
+    _eventDate = invoice.eventDate;
+    _invoiceNumber = invoice.invoiceNumber;
+    _savedInvoiceName = savedInvoice.name;
+
+    for (final item in _items) {
+      item.dispose();
+    }
+    _items
+      ..clear()
+      ..addAll(
+        invoice.items.map(
+          (item) => _InvoiceItem()
+            ..descriptionController.text = item.description
+            ..unitPriceController.text = item.unitPrice.toString()
+            ..quantityController.text = item.quantity.toString(),
+        ),
+      );
+    setState(() {});
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text('Loaded "${savedInvoice.name}" for editing')),
+      );
+  }
+
   Future<void> _shareInvoice() async {
     if (_isSharing || !(_formKey.currentState?.validate() ?? false)) return;
 
@@ -118,28 +276,7 @@ class _InvoicingPageState extends State<InvoicingPage> {
     );
     if (format == null || !mounted) return;
 
-    final invoiceNumber = _invoiceNumber ?? _createInvoiceNumber();
-    _invoiceNumber = invoiceNumber;
-    final invoice = InvoiceData(
-      invoiceNumber: invoiceNumber,
-      invoiceDate: _invoiceDate,
-      customerName: _customerNameController.text,
-      customerContact: _customerContactController.text,
-      guestCount: int.tryParse(_guestCountController.text.trim()),
-      eventDate: _eventDate,
-      items: _items
-          .map(
-            (item) => InvoiceLineItem(
-              description: item.descriptionController.text,
-              unitPrice:
-                  double.tryParse(item.unitPriceController.text.trim()) ?? 0,
-              quantity:
-                  double.tryParse(item.quantityController.text.trim()) ?? 0,
-            ),
-          )
-          .toList(),
-      paidAmount: _paidAmount,
-    );
+    final invoice = _createInvoiceData();
 
     setState(() => _isSharing = true);
     try {
@@ -206,6 +343,36 @@ class _InvoicingPageState extends State<InvoicingPage> {
                   ),
             ),
             const SizedBox(height: 16),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('save-invoice'),
+                    onPressed: _isSaving ? null : _saveInvoice,
+                    icon: _isSaving
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.save_outlined),
+                    label: Text(_isSaving ? 'Saving...' : 'Save Invoice'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('load-saved-invoice'),
+                    onPressed: _isLoadingSavedInvoices
+                        ? null
+                        : _loadSavedInvoice,
+                    icon: const Icon(Icons.folder_open_outlined),
+                    label: const Text('Saved Invoices'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
             _sectionCard(
               title: 'Invoice Details',
               icon: Icons.receipt_long,
@@ -250,6 +417,7 @@ class _InvoicingPageState extends State<InvoicingPage> {
                 ),
                 const SizedBox(height: 12),
                 TextFormField(
+                  key: const ValueKey('customer-name'),
                   controller: _customerNameController,
                   textCapitalization: TextCapitalization.words,
                   decoration: const InputDecoration(
@@ -531,6 +699,74 @@ class _InvoicingPageState extends State<InvoicingPage> {
         'November',
         'December',
       ][month - 1];
+}
+
+class _SaveInvoiceNameDialog extends StatefulWidget {
+  const _SaveInvoiceNameDialog({required this.initialName});
+
+  final String initialName;
+
+  @override
+  State<_SaveInvoiceNameDialog> createState() =>
+      _SaveInvoiceNameDialogState();
+}
+
+class _SaveInvoiceNameDialogState extends State<_SaveInvoiceNameDialog> {
+  late final TextEditingController _nameController =
+      TextEditingController(text: widget.initialName);
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Save Invoice'),
+      content: Form(
+        key: _formKey,
+        child: TextFormField(
+          key: const ValueKey('saved-invoice-name'),
+          controller: _nameController,
+          autofocus: true,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.sentences,
+          validator: (value) {
+            final trimmedValue = value?.trim() ?? '';
+            if (trimmedValue.isEmpty) return 'Enter a name for this invoice';
+            if (trimmedValue.runes.length > 60) {
+              return 'Invoice names must be 60 characters or fewer';
+            }
+            return null;
+          },
+          decoration: const InputDecoration(
+            labelText: 'Invoice name',
+            hintText: 'For example, Ahmed - Wedding',
+            border: OutlineInputBorder(),
+            helperText: 'Saving an existing name replaces that invoice.',
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          key: const ValueKey('confirm-save-invoice'),
+          onPressed: () {
+            if (_formKey.currentState?.validate() ?? false) {
+              Navigator.pop(context, _nameController.text.trim());
+            }
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
 }
 
 class _InvoiceItem {
